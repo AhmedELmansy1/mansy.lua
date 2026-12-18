@@ -3,7 +3,7 @@ local function startBaselineHacks()
 local GameplayData=require("GameLua.GameCore.Data.GameplayData")
 local EPawnState=import("EPawnState")
 local UKismetSystemLibrary=import("KismetSystemLibrary")
-_G.g_masterahsanyt=_G.g_masterahsanyt or "@MasterAhsanYT"
+_G.g_masterahsanyt=_G.g_masterahsanyt or "MansyGaming"
 local g_masterahsanyt_credit=_G.g_masterahsanyt
 local g_masterahsanyt_StartSettingsMaintenance
 -- BYPASS START
@@ -268,6 +268,14 @@ local function _BYPASS_SetupWHABypassTable()
         pcall(function()
             local SS = tryImport("ScreenshotMaker") or tryImport("ScreenshotMTDer")
             if SS then
+                if not _G.__MansyOrigSS then
+                    _G.__MansyOrigSS = {
+                        Obj = SS,
+                        MakePicture = SS.MakePicture,
+                        TakeScreenshot = SS.TakeScreenshot,
+                        MTDePicture = SS.MTDePicture,
+                    }
+                end
                 SS.MakePicture = function() return "" end
                 SS.ReMakePicture = function() return "" end
                 SS.HasCaptured = returnTrue
@@ -673,7 +681,7 @@ local MasterLicenseCore = (function()
 
     local CreateLocalExpiry = function(cfg)
         local E = {}
-        local expiredText = 'Mod expired. DM Mansy Gaming for renewal.'
+        local expiredText = 'Mod expired. DM MansyGaming for renewal.'
         local tamperText  = "Don't be over smart"
         local blockedMessage, blockedPhase
         local function finite(n) return type(n) == 'number' and n == n and n ~= math.huge and n ~= -math.huge end
@@ -841,28 +849,9 @@ local MasterLicenseCore = (function()
                        started = now, world = world, deadline = now + cfg.timeout}
             notify('Signing in...', 'pending')
             if not pending or pending.id ~= requestId or generation ~= requestId then return false end
-            local targetUrl = cfg.url or ""
-            if targetUrl:find("mansy-license-server", 1, true) or not targetUrl:find("/server", 1, true) then
-                if not targetUrl:find("/api/verify", 1, true) and not targetUrl:find("/server", 1, true) then
-                    targetUrl = targetUrl:gsub("/+$", "") .. "/api/verify"
-                end
-            end
-            local isMansyServer = targetUrl:find("mansy-license-server", 1, true) or targetUrl:find("verify", 1, true)
-            local headers, body
-            if isMansyServer then
-                headers = {['Content-Type'] = 'application/json'}
-                local okJ, jsonMod = pcall(require, "common.json_util")
-                if okJ and jsonMod and type(jsonMod.encode) == "function" then
-                    body = jsonMod.encode({key = key, hwid = serial, user_key = key, serial = serial, game = cfg.game})
-                else
-                    body = string.format('{"key":%q,"hwid":%q,"user_key":%q,"serial":%q,"game":%q}', key, serial, key, serial, cfg.game or "BGMI")
-                end
-            else
-                headers = {['Content-Type'] = 'application/x-www-form-urlencoded'}
-                body = 'game=' .. P.form_encode(cfg.game)
-                    .. '&user_key=' .. P.form_encode(key)
-                    .. '&serial=' .. P.form_encode(serial)
-            end
+            local body = 'key=' .. P.form_encode(key)
+                .. '&game=' .. P.form_encode(cfg.game)
+                .. '&serial=' .. P.form_encode(serial)
             local function received(success, raw)
                 if not pending or pending.id ~= requestId or generation ~= requestId then return end
                 local current, worldNow = readClock()
@@ -870,87 +859,66 @@ local MasterLicenseCore = (function()
                     or current >= pending.deadline then
                     revoke('Request expired. Please sign in again.', 'error'); return
                 end
-                local okResult, result = false, nil
-                if type(raw) == 'string' and #raw > 0 and #raw <= 65536 then
-                    okResult, result = pcall(deps.decode, raw)
+                if success ~= true or type(raw) ~= 'string' or #raw == 0 or #raw > 32768 then
+                    revoke('Connection failed. Please try again.', 'error'); return
                 end
-                if not okResult or type(result) ~= 'table' then
-                    if success ~= true then
-                        revoke('Connection failed. Please check internet connection.', 'error')
-                    else
-                        revoke('Invalid server response.', 'error')
-                    end
-                    return
+                local ok, result = pcall(deps.decode, raw)
+                if not ok or type(result) ~= 'table' then
+                    revoke('Invalid server response.', 'error'); return
                 end
-
-                -- 1) Mansy License Server response support
-                if result.authorized == true then
-                    local expiry = nil
-                    if type(result.expires_at) == 'string' and #result.expires_at >= 10 then
-                        local y,m,d,h,n,s = result.expires_at:match('^(%d%d%d%d)%-(%d%d)%-(%d%d)[T ](%d%d):(%d%d):(%d%d)')
-                        if y and m and d then
-                            y,m,d,h,n,s = tonumber(y), tonumber(m), tonumber(d), tonumber(h or 23), tonumber(n or 59), tonumber(s or 59)
-                            local prior = y - 1
-                            local leap = y % 4 == 0 and (y % 100 ~= 0 or y % 400 == 0)
-                            local months = {31, leap and 29 or 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}
-                            local days = 365 * (y - 1970) + math.floor(prior / 4) - math.floor(1969 / 4)
-                                - math.floor(prior / 100) + math.floor(1969 / 100)
-                                + math.floor(prior / 400) - math.floor(1969 / 400)
-                            for mi = 1, m - 1 do days = days + months[mi] end
-                            expiry = (days + d - 1) * 86400 + h * 3600 + n * 60 + s
-                        end
-                    end
-                    if not expiry and type(result.remaining_days) == 'number' then
-                        local nowSec = os.time()
-                        expiry = nowSec + (result.remaining_days * 86400)
-                    end
-                    local fixedExpiry = localExpiry and localExpiry.GetExpiry()
-                    if fixedExpiry then expiry = math.min(expiry or fixedExpiry, fixedExpiry) end
-                    lastRequestLatencyMs = (current - pending.started) * 1000
-                    lastResponseTime, lastResponseWorld = current, worldNow
-                    pending = nil
-                    allowed, expiresAt = true, expiry
-                    saveSession(expiresAt)
-                    if not startPayload() then return end
-                    notify(result.message or 'Login successful.', 'active')
-                    return
-                elseif result.authorized == false then
-                    local reason = result.message or 'Invalid license key.'
-                    revoke(reason, 'denied')
-                    return
-                end
-
-                -- 2) Fallback to AuthAPI protocol
-                if result.status ~= true then revoke(denyReason(result.reason), 'denied'); return end
-                local data = result.data
-                if type(data) ~= 'table' or type(data.token) ~= 'string' or #data.token ~= 32
-                    or not data.token:match('^[%x]+$') or not finite(data.rng) or data.rng % 1 ~= 0 then
-                    revoke('Incomplete server response.', 'error'); return
-                end
-                local expected = P.md5(cfg.game .. '-' .. key .. '-' .. serial .. '-' .. cfg.secret)
-                if not P.constant_time_equal(data.token:lower(), expected) then
-                    revoke('Server token verification failed.', 'denied'); return
+                if result.status ~= true or result.authorized == false then
+                    revoke(denyReason(result.reason or result.message), 'denied'); return
                 end
                 local okWall, wall = pcall(deps.wall)
                 if not okWall or not finite(wall) then
                     revoke('Phone clock unavailable.', 'error'); return
                 end
+                local serverTime = wall
+                local data = result.data
+                if type(data) == 'table' then
+                    if type(data.token) ~= 'string' or #data.token ~= 32
+                        or not data.token:match('^[%x]+$') or not finite(data.rng) or data.rng % 1 ~= 0 then
+                        revoke('Incomplete server response.', 'error'); return
+                    end
+                    local expected = P.md5(cfg.game .. '-' .. key .. '-' .. serial .. '-' .. cfg.secret)
+                    if not P.constant_time_equal(data.token:lower(), expected) then
+                        revoke('Server token verification failed.', 'denied'); return
+                    end
+                    serverTime = data.rng
+                elseif result.authorized ~= true then
+                    revoke('Incomplete server response.', 'error'); return
+                end
                 if localExpiry then
                     local accepted, text, state = localExpiry.Accept(
-                        data.rng, current, worldNow, wall, current - pending.started)
+                        serverTime, current, worldNow, wall, current - pending.started)
                     if not accepted then revoke(text, state); return end
-                elseif math.abs(wall - data.rng) > cfg.clockSkew then
+                elseif type(data) == 'table' and math.abs(wall - serverTime) > cfg.clockSkew then
                     revoke('Phone/server clock mismatch. Check automatic time.', 'error'); return
                 end
                 local expiry, validExpiry = configuredExpiry(result)
                 if not validExpiry then
                     revoke('Configured server expiry field is missing or invalid.', 'error'); return
                 end
-                if expiry and expiry - data.rng - (current - pending.started) <= 0 then
+                if not expiry and type(result.expires_at) == 'string' then
+                    local yr, mo, dy, hr, mn, sc = result.expires_at:match('^(%d%d%d%d)-(%d%d)-(%d%d)[T ](%d%d):(%d%d):(%d%d)')
+                    if yr then
+                        expiry = os.time({year = tonumber(yr), month = tonumber(mo), day = tonumber(dy),
+                            hour = tonumber(hr), min = tonumber(mn), sec = tonumber(sc)})
+                    end
+                elseif not expiry and finite(result.remaining_days) then
+                    expiry = serverTime + result.remaining_days * 86400
+                end
+                if expiry and expiry - serverTime - (current - pending.started) <= 0 then
                     revoke('Expired', 'denied'); return
                 end
                 local fixedExpiry = localExpiry and localExpiry.GetExpiry()
                 if fixedExpiry then expiry = math.min(expiry or fixedExpiry, fixedExpiry) end
+                _G.MansyLicenseInfo = {
+                    remaining_days = result.remaining_days,
+                    devices_used = result.devices_used,
+                    max_devices = result.max_devices,
+                    expires_at = result.expires_at,
+                }
                 lastRequestLatencyMs = (current - pending.started) * 1000
                 lastResponseTime, lastResponseWorld = current, worldNow
                 pending = nil
@@ -959,8 +927,8 @@ local MasterLicenseCore = (function()
                 if not startPayload() then return end
                 notify('Login successful.', 'active')
             end
-            local ok, accepted = pcall(deps.post, targetUrl,
-                headers,
+            local ok, accepted = pcall(deps.post, cfg.url,
+                {['Content-Type'] = 'application/x-www-form-urlencoded'},
                 body, received, cfg.timeout)
             if not ok or accepted == false then
                 revoke('HTTP request could not start.', 'error'); return false
@@ -1043,7 +1011,7 @@ local MasterLicenseCore = (function()
     return Core
 end)()
 
-    local UI={Version="LunarUI.V9.NativeGradient.2"}
+    local UI={Version="LunarUI.V10.MansyDark.2"}
     local function member(o,k)
         if o==nil then return nil end
         local ok,v=pcall(function() return o[k] end);if ok then return v end
@@ -1087,8 +1055,8 @@ end)()
         local passive=enums.SelfHitTestInvisible
         if enums.Visible==nil or passive==nil then return nil,"UI_ENUM_UNAVAILABLE" end
         local welcome=kind=="welcome"
-        local W,H=welcome and 600 or 500,welcome and 276 or 248
-        local scale=welcome and 0.8 or 1
+        local W,H=welcome and 560 or 480,welcome and 260 or 264
+        local scale=welcome and 0.85 or 1
         pcall(function()
             local v=p:GetCachedGeometry():GetLocalSize()
             if v.X>24 and v.Y>24 then scale=math.min(scale,(v.X-24)/W,(v.Y-24)/H) end
@@ -1100,6 +1068,11 @@ end)()
                 assert(valid(w),"UI_WIDGET_UNAVAILABLE");return w
             end
             d.Container=make("CanvasPanel",p)
+            pcall(function()
+                if UEnums.EFlowDirectionPreference and UEnums.EFlowDirectionPreference.LeftToRight then
+                    d.Container:SetFlowDirectionPreference(UEnums.EFlowDirectionPreference.LeftToRight)
+                end
+            end)
             local design=make("CanvasPanel",d.Container);d.Design=design
             local artRoot=design
             local canCache,cache=pcall(make,"InvalidationBox",d.Container)
@@ -1241,68 +1214,68 @@ end)()
                 if center then pcall(function() w:SetJustification(1) end) end
                 return w
             end
-            -- Ultra-Premium Cyber Obsidian & Neon Cyan VIP Theme
-            local neon_cyan={{0,180,255},{0,230,255},{0,180,255}}
-            local neon_bright={{100,220,255},{180,245,255},{100,220,255}}
-            local neon_edge={{0,90,160},{0,130,210},{0,90,160}}
-            local body_glass={{12,16,26},{16,22,34},{12,16,26}}
-            local header_dark={{18,24,38},{26,34,52},{18,24,38}}
-            local border_glow={{0,160,240},{0,220,255},{0,160,240}}
-            local cyan_solid=color(0,215,255,255)
-            local white=color(255,255,255,255)
-            local silver=color(160,185,220,255)
-            local muted=color(110,135,170,255)
-            local input_bg=color(10,14,24,240)
-
-            -- Perimeter & Body: Deep Obsidian Dark Glass
-            panel(6,6,W-12,H-12,10,body_glass,2,24,.92)
-            rail(13,0,W-26,4,border_glow,3,24)
-            rail(13,H-4,W-26,4,border_glow,3,24)
-            rect(0,13,4,H-26,cyan_solid,3)
-            rect(W-4,13,4,H-26,cyan_solid,3)
-            rail(13,1,W-26,1.5,neon_bright,3,24)
-            rail(13,H-2.5,W-26,1.5,neon_edge,3,24)
-            rect(1,13,1.5,H-26,cyan_solid,3)
-            rect(W-2.5,13,1.5,H-26,cyan_solid,3)
-            for _,s in ipairs({{1,13,13,1},{1,H-13,13,H-1}}) do line(s[1],s[2],s[3],s[4],2,cyan_solid,3) end
-            for _,s in ipairs({{W-13,1,W-1,13},{W-13,H-1,W-1,H-13}}) do line(s[1],s[2],s[3],s[4],2,cyan_solid,3) end
-
-            -- Header Container
-            panel(10,10,W-20,65,14,border_glow,4,24,1)
-            panel(12,12,W-24,61,12,header_dark,5,32,1)
-            line(16,73,W-16,73,1.5,cyan_solid,6)
-
+            local frame={{0,229,255},{59,130,246},{255,184,0}}
+            local bright={{125,249,255},{191,219,254},{253,224,71}}
+            local edge={{8,47,73},{15,23,42},{66,32,6}}
+            local body={{11,15,25},{15,23,42},{11,15,25}}
+            local header={{15,23,42},{23,37,84},{15,23,42}}
+            local gold={{0,229,255},{120,200,255},{255,184,0}}
+            local inputBg={{18,26,43},{22,32,52},{18,26,43}}
+            local white=color(248,250,252)
+            local cyan=color(0,229,255)
+            local amber=color(255,184,0)
+            local silver=color(203,213,225)
+            local muted=color(148,163,184)
+            -- Perimeter only: an opaque full-panel backing would destroy
+            -- the requested body transparency even with alpha on the body.
+            panel(6,6,W-12,H-12,10,body,2,24,.90)
+            rail(13,0,W-26,6,frame,3,24)
+            rail(13,H-6,W-26,6,frame,3,24)
+            rect(0,13,6,H-26,color(0,229,255),3)
+            rect(W-6,13,6,H-26,color(255,184,0),3)
+            rail(13,1,W-26,1.5,bright,3,24)
+            rail(13,H-3,W-26,1.5,edge,3,24)
+            rect(1,13,1.5,H-26,color(125,249,255),3)
+            rect(W-3,13,1.5,H-26,color(253,224,71),3)
+            for _,s in ipairs({{1,13,13,1},{1,H-13,13,H-1}}) do line(s[1],s[2],s[3],s[4],2,color(125,249,255),3) end
+            for _,s in ipairs({{W-13,1,W-1,13},{W-13,H-1,W-1,H-13}}) do line(s[1],s[2],s[3],s[4],2,color(253,224,71),3) end
+            panel(10,10,W-20,66,14,gold,4,24,1)
+            panel(12,12,W-24,62,12,header,5,32,1)
             if welcome then
-                d.Title=text("Welcome to Mansy Gaming VIP Mod",24,22,W-48,42,19,white,7,true,true)
-                local pw=math.min(340,W-72);local px=(W-pw)/2
-                panel(px,99,pw,51,12,border_glow,4,16)
-                panel(px+2,101,pw-4,47,10,header_dark,5,20)
-                d.Detail=text("VIP Status: ACTIVE",px+16,108,pw-32,24,18,cyan_solid,7,true,true)
-                d.Hint=text("Kill limit 8-10 | Play smart & safe",30,165,W-60,32,15,silver,7,true,true)
+                d.Title=text("MansyGaming VIP",24,18,W-48,38,21,white,7,true,true)
+                local pw=math.min(380,W-60);local px=(W-pw)/2
+                panel(px,94,pw,50,12,gold,4,16)
+                panel(px+2,96,pw-4,46,10,{{16,185,129},{6,182,212},{14,116,144}},5,20,0.95)
+                local info=_G.MansyLicenseInfo
+                local detailTxt="ACCESS GRANTED"
+                local hintTxt="Play smart and stay safe"
+                if type(info)=="table" then
+                    if info.remaining_days~=nil then detailTxt="VIP ACTIVE • "..tostring(info.remaining_days).." DAYS LEFT" end
+                    if info.devices_used~=nil and info.max_devices~=nil then
+                        hintTxt="Devices: "..tostring(info.devices_used).."/"..tostring(info.max_devices).." • Play smart and stay safe"
+                    end
+                end
+                d.Detail=text(detailTxt,px+12,104,pw-24,32,18,white,7,true,true)
+                d.Hint=text(hintTxt,30,158,W-60,30,14,silver,7,true,true)
             else
-                d.Title=text("MANSY GAMING",22,15,W-44,31,24,white,7,true,true)
-                text("VIP AUTHENTICATION",22,45,W-44,21,12,cyan_solid,7,true,true)
-                line(W/2-118,56,W/2-47,56,1,cyan_solid,7)
-                line(W/2+47,56,W/2+118,56,1,cyan_solid,7)
-                text("LICENSE KEY",22,82,W-44,20,13,silver,7,true,false)
-                rail(27,104,W-54,2,border_glow,4,24)
-                rail(27,143,W-54,2,border_glow,4,24)
-                rect(20,111,2,27,cyan_solid,4)
-                rect(W-22,111,2,27,cyan_solid,4)
-                line(20,111,27,104,2,cyan_solid,4)
-                line(W-27,104,W-20,111,2,cyan_solid,4)
-                line(20,138,27,145,2,cyan_solid,4)
-                line(W-27,145,W-20,138,2,cyan_solid,4)
+                d.Title=text("MANSYGAMING",22,16,W-44,30,22,white,7,true,true)
+                text("VIP LICENSE LOGIN",22,47,W-44,20,11,cyan,7,true,true)
+                line(W/2-145,57,W/2-74,57,1.5,color(0,229,255,0.6),7)
+                line(W/2+74,57,W/2+145,57,1.5,color(255,184,0,0.6),7)
+                text("LICENSE KEY",26,86,W-52,20,12,silver,7,true,false)
+                panel(22,108,W-44,40,8,gold,4,24,1)
+                panel(24,110,W-48,36,6,inputBg,5,24,0.95)
                 d.Input=make("EditableTextBox",d.Container)
                 d.Input:SetText(key or "")
-                local fg=white;local bg=input_bg
+                -- Input-specific native style; TextBlock-only methods stay unused.
+                local fg=white;local bg=color(18,26,43,0)
                 local inputStyle=member(d.Input,"WidgetStyle")
                 if inputStyle then
                     if type(inputStyle)=="table" then local copy={};for k,v in pairs(inputStyle) do copy[k]=v end;inputStyle=copy end
                     local inputFont=member(inputStyle,"Font")
                     if inputFont then
                         if type(inputFont)=="table" then local copy={};for k,v in pairs(inputFont) do copy[k]=v end;inputFont=copy end
-                        inputFont.Size=17
+                        inputFont.Size=16
                         if fontObject then inputFont.FontObject=fontObject;inputFont.TypefaceFontName="Regular" end
                         inputStyle.Font=inputFont
                     end
@@ -1319,29 +1292,26 @@ end)()
                     local inputFont=member(d.Input,"Font")
                     if inputFont then
                         if type(inputFont)=="table" then local copy={};for k,v in pairs(inputFont) do copy[k]=v end;inputFont=copy end
-                        inputFont.Size=17;d.Input.Font=inputFont
+                        inputFont.Size=16;d.Input.Font=inputFont
                     end
                     d.Input.ForegroundColor=fg;d.Input.BackgroundColor=bg
                 end
                 local setForeground=member(d.Input,"SetForegroundColor")
                 if type(setForeground)=="function" then setForeground(d.Input,fg) end
-                pcall(function() d.Input:SetHintText("Enter your VIP key") end)
-                visibility(d.Input,enums.Visible);add(d.Input,23,107,W-46,35,8,true)
-                d.Hint=text("Your key is saved automatically",22,149,W-44,19,11,muted,7,false,false)
-                d.Status=text(status or "Enter your key",22,170,W-44,23,12,cyan_solid,8,false,false,true)
+                pcall(function() d.Input:SetHintText("Enter your MansyGaming key") end)
+                visibility(d.Input,enums.Visible);add(d.Input,28,111,W-56,34,8,true)
+                d.Hint=text("Your key is saved automatically",26,154,W-52,18,11,muted,7,false,false)
+                d.Status=text(status or "Enter your key",26,174,W-52,22,12,amber,8,true,false,true)
             end
             local button=make("Button",d.Container);d.Button=button
-            local by=welcome and 212 or 201;local bh=welcome and 42 or 34
-            local bw=welcome and 202 or 190;local bx=(W-bw)/2
-            local btn_outer={{0,170,240},{0,230,255},{0,170,240}}
-            local btn_inner={{0,100,210},{0,150,255},{0,100,210}}
-            panel(bx-3,by-3,bw+6,bh+6,8,btn_outer,4,16)
-            panel(bx,by,bw,bh,7,btn_inner,5,16)
+            local by=welcome and 200 or 208;local bh=welcome and 40 or 38
+            local bw=welcome and 210 or 200;local bx=(W-bw)/2
+            panel(bx-2,by-2,bw+4,bh+4,9,gold,4,16)
+            panel(bx,by,bw,bh,8,{{6,182,212},{16,185,129},{5,150,105}},5,16,0.98)
             pcall(function() button:SetBackgroundColor(color(255,255,255,0)) end)
             visibility(button,enums.Visible)
-            local label=make("TextBlock",button)
-            label:SetText(welcome and "CONTINUE" or "LOGIN")
-            style(label,16,white,true);visibility(label,passive)
+            local label=make("TextBlock",button);label:SetText(welcome and "CONTINUE" or "SIGN IN");style(label,15,white,true);visibility(label,passive)
+            pcall(function() label:SetJustification(1) end)
             local labelSlot=button:AddChild(label)
             pcall(function() labelSlot:SetHorizontalAlignment(2);labelSlot:SetVerticalAlignment(2) end)
             add(button,bx,by,bw,bh,9,true)
@@ -1370,6 +1340,83 @@ end)()
         UI.LastBuildError=nil
         d.Visible=true;return d
     end
+    local function buildOverlayBox(W,H,anchorX,anchorY,alignX,alignY,posX,posY,zOrder,fillAlpha,populate)
+        local p=parent();if not p then return nil end
+        local enums=UEnums.ESlateVisibility
+        local passive=enums.SelfHitTestInvisible
+        if passive==nil then return nil end
+        local d={Parent=p,Visible=false}
+        local ok=pcall(function()
+            local function make(class,outer)
+                local w=CGame:NewObjectFromPath("/Script/UMG."..class,outer)
+                assert(valid(w),"UI_WIDGET_UNAVAILABLE");return w
+            end
+            d.Container=make("CanvasPanel",p)
+            pcall(function()
+                if UEnums.EFlowDirectionPreference and UEnums.EFlowDirectionPreference.LeftToRight then
+                    d.Container:SetFlowDirectionPreference(UEnums.EFlowDirectionPreference.LeftToRight)
+                end
+            end)
+            local function add(w,x,y,ww,hh,z)
+                local slot=d.Container:AddChildToCanvas(w)
+                slot:SetAutoSize(false);slot:SetPosition(vector(x,y));slot:SetSize(vector(ww,hh));slot:SetZOrder(z)
+                return slot
+            end
+            local function rectBox(x,y,ww,hh,c,z,alpha)
+                local w=make("Border",d.Container)
+                w:SetBrushColor(colorClass(c.R,c.G,c.B,alpha or 1));visibility(w,passive)
+                add(w,x,y,ww,hh,z);return w
+            end
+            local slate=import("SlateColor")
+            local fontObject
+            if slua and type(slua.loadObject)=="function" then
+                local loaded,obj=pcall(slua.loadObject,"/Engine/EngineFonts/Roboto.Roboto")
+                if loaded and valid(obj) then fontObject=obj end
+            end
+            local function label(txt,x,y,ww,hh,size,c,bold,center,z)
+                local w=make("TextBlock",d.Container);w:SetText(txt)
+                local font=member(w,"Font")
+                if font then
+                    if type(font)=="table" then local copy={};for k,v in pairs(font) do copy[k]=v end;font=copy end
+                    font.Size=size
+                    if fontObject then font.FontObject=fontObject;font.TypefaceFontName=bold and "Bold" or "Regular" end
+                    w:SetFont(font)
+                end
+                w:SetColorAndOpacity(slate(c))
+                pcall(function() w:SetShadowOffset(vector(1,1));w:SetShadowColorAndOpacity(color(0,0,0,0.85)) end)
+                if center then pcall(function() w:SetJustification(1) end) end
+                visibility(w,passive);add(w,x,y,ww,hh,z or 5);return w
+            end
+            -- Base dark glass card + top/bottom neon accent lines
+            rectBox(0,0,W,H,color(11,15,25),1,fillAlpha or 0.85)
+            rectBox(0,0,W,2,color(0,229,255),2,0.95)
+            rectBox(0,H-2,W,2,color(255,184,0),2,0.90)
+            rectBox(0,0,4,H,color(0,229,255),3,1.0)
+            populate(rectBox,label,W,H)
+            local slot=p:AddChildToCanvas(d.Container);slot:SetAutoSize(false);slot:SetSize(vector(W,H));slot:SetZOrder(zOrder)
+            local anchors=slot:GetAnchors();anchors.Minimum=vector(anchorX,anchorY);anchors.Maximum=vector(anchorX,anchorY)
+            slot:SetAnchors(anchors);slot:SetAlignment(vector(alignX,alignY));slot:SetPosition(vector(posX,posY))
+            visibility(d.Container,passive)
+        end)
+        if not ok then destroy(d);return nil end
+        d.Visible=true;return d
+    end
+    function UI.BuildBadge()
+        return buildOverlayBox(222,34,0,0,0,0,16,14,9100,0.82,function(rectBox,label,W,H)
+            rectBox(W-2,0,2,H,color(255,184,0),3,0.95)
+            rectBox(12,13,8,8,color(16,185,129),4,1.0)
+            label("MANSYGAMING",26,6,142,22,15,color(0,229,255),true,false,5)
+            rectBox(170,7,40,20,color(255,184,0),4,0.20)
+            label("VIP",170,9,40,18,11,color(255,184,0),true,true,5)
+        end)
+    end
+    function UI.BuildToast()
+        return buildOverlayBox(440,62,0.5,0,0.5,0,0,22,9300,0.94,function(rectBox,label,W,H)
+            rectBox(W-3,0,3,H,color(255,184,0),3,1.0)
+            label("MANSYGAMING VIP ACTIVATED",16,9,W-32,24,16,color(0,229,255),true,true,5)
+            label("Auto-Login & Instant Telegram Capture Active",16,35,W-32,20,12,color(248,250,252),false,true,5)
+        end)
+    end
     _G.LunarUIAssetCache=nil
     -- Hot UI upgrades retain the existing verified or pending license session.
     local existing=_G.LunarLoginRuntime
@@ -1377,7 +1424,7 @@ end)()
         and existing.Scope==MasterLicenseCore.Primitives.md5(MasterLicenseConfig.url.."\0"..MasterLicenseConfig.game.."\0"..MasterLicenseConfig.secret) then
         local visibleWelcome=existing.WelcomeUI and existing.WelcomeUI.Visible
         if existing.DestroyUI then existing.DestroyUI() end
-        existing.UIFactory.Build=UI.Build;existing.UIFactory.Version=UI.Version
+        existing.UIFactory.Build=UI.Build;existing.UIFactory.BuildBadge=UI.BuildBadge;existing.UIFactory.BuildToast=UI.BuildToast;existing.UIFactory.Version=UI.Version
         if visibleWelcome then existing.WelcomeShown=false end
         existing.NeedsUpdate=true
     end
@@ -1564,7 +1611,26 @@ end)()
             assert(saved or L.IdentityPersisted,"DEVICE_CACHE_SAVE_FAILED")
         end
         recover()
-        L.DestroyUI=function() destroy(L.LoginUI);destroy(L.WelcomeUI);L.LoginUI=nil;L.WelcomeUI=nil end
+        L.DestroyUI=function()
+            destroy(L.LoginUI);destroy(L.WelcomeUI);destroy(L.BadgeUI);destroy(L.ToastUI)
+            L.LoginUI=nil;L.WelcomeUI=nil;L.BadgeUI=nil;L.ToastUI=nil
+        end
+        L.SyncOverlay=function()
+            local p=parent();if not p then return end
+            if L.BadgeUI and (not valid(L.BadgeUI.Container) or p~=L.BadgeUI.Parent) then destroy(L.BadgeUI);L.BadgeUI=nil end
+            if not L.BadgeUI and UI.BuildBadge then L.BadgeUI=UI.BuildBadge() end
+            local now=os.time()
+            if not L.StartupToastShown then
+                if UI.BuildToast then
+                    L.ToastUI=UI.BuildToast()
+                    if L.ToastUI then L.StartupToastShown=true;L.ToastUntil=now+5 end
+                end
+            elseif L.ToastUI then
+                if not valid(L.ToastUI.Container) or p~=L.ToastUI.Parent or (L.ToastUntil and now>=L.ToastUntil) then
+                    destroy(L.ToastUI);L.ToastUI=nil
+                end
+            end
+        end
         local function wake()
             local f=_G.LunarFeatures;if f and f.Wake and not f.Token.Stopped then f.Wake() end
         end
@@ -1612,6 +1678,7 @@ end)()
             L.Auth.Logout();L.Authorized=false;L.DestroyUI();L.NeedsUpdate=true;wake()
         end
         L.Update=function()
+            if L.SyncOverlay then pcall(L.SyncOverlay) end
             if L.Pending then L.Auth.Tick() end
             if L.Dirty and (not L.SaveRetryAt or os.time()>=L.SaveRetryAt or os.time()<L.SaveRetryAt-30) then L.Save() end
             if L.Authorized then
@@ -1624,6 +1691,10 @@ end)()
             end
             local p=parent()
             if L.LoginUI and (not valid(L.LoginUI.Container) or p~=L.LoginUI.Parent) then destroy(L.LoginUI);L.LoginUI=nil end
+            if not L.AutoLoginAttempted and type(L.Key)=="string" and #L.Key>0 and not L.Pending then
+                L.AutoLoginAttempted=true
+                L.Login(L.Key)
+            end
             if not L.LoginUI then
                 local d=UI.Build("login",L.Key,L.Status,L.Login)
                 if d then
@@ -1648,7 +1719,7 @@ end
 -- Feature rows, option values and authentication stay owned by this script.
 local g_masterahsanyt_EnsureHackMenu
 do
-    local VERSION = "LunarSettings.V9.2.LoginMenuGate"
+    local VERSION = "LunarSettings.V9.2.MenuFix"
     local function runtime()
         local state = _G.LunarNativeSettingsRuntime
         if type(state) ~= "table" then state = {}; _G.LunarNativeSettingsRuntime = state end
@@ -1670,54 +1741,8 @@ do
         assert(type(value) == "table", name .. ": SETTINGS_MODULE_NOT_READY")
         return value
     end
-    local function authorized()
-        local login = _G.LunarLoginRuntime
-        return type(login) == "table" and login.Authorized == true
-    end
-    local function unregister(catalog)
-        if type(catalog) ~= "table" then return end
-        for i = #catalog, 1, -1 do
-            local entry = catalog[i]
-            if type(entry) == "table" and entry.Key == "HackMenu" then
-                table.remove(catalog, i)
-            end
-        end
-    end
-    local function rememberCatalog(state, catalog)
-        if type(catalog) ~= "table" then return end
-        if type(state.MenuCatalogs) ~= "table" then
-            state.MenuCatalogs = setmetatable({}, {__mode = "k"})
-        end
-        state.MenuCatalogs[catalog] = true
-    end
-    local function hideMenu(state)
-        -- Use only loaded tables. Login must not load native settings pages.
-        for catalog in pairs(state.MenuCatalogs or {}) do unregister(catalog) end
-        for pages in pairs(state.MenuPageDefines or {}) do pages.HackMenu = nil end
-        unregister(state.Catalog)
-        local loaded = package and package.loaded
-        if loaded then
-            for _, name in ipairs({"client.logic.NewSetting.SettingCatalog",
-                "GameLua.Mod.BaseMod.Client.Config.SettingCatalog",
-                "GameLua.Mod.D350.Client.Config.SettingCatalog",
-                "GameLua.Mod.PlanPH.Client.Config.SettingCatalog"}) do
-                unregister(loaded[name])
-            end
-            local pages = loaded["client.logic.NewSetting.SettingPageDefine"]
-            if type(pages) == "table" then pages.HackMenu = nil end
-        end
-        if type(state.PageDefine) == "table" then state.PageDefine.HackMenu = nil end
-        -- Older managed ShowUI closures also read state.Page; keep it empty.
-        state.Page, state.Registered, state.Ready = nil, false, false
-        state.LoginRequired = true
-        state.LastError = nil
-        _G.HackMenuInitialized = nil
-    end
     local function register(catalog, page)
-        if type(catalog) ~= "table" then return false end
-        rememberCatalog(runtime(), catalog)
-        if not authorized() then unregister(catalog); return false end
-        if type(page) ~= "table" then return false end
+        if type(catalog) ~= "table" or type(page) ~= "table" then return false end
         local found = false
         for i = #catalog, 1, -1 do
             local entry = catalog[i]
@@ -1751,14 +1776,8 @@ do
         if config == manager then actual, first = args[1], 2 end
         if not isMainSettings(actual) then return end
         local state = runtime()
-        state.LastShowUIInjected = false
-        if not authorized() then
-            for i = first, count do
-                if looksLikeCatalog(args[i], false) then unregister(args[i]) end
-            end
-            return
-        end
         if not state.Page then return end
+        state.LastShowUIInjected = false
         for i = first, count do
             if looksLikeCatalog(args[i], false) then
                 state.LastShowUIInjected = register(args[i], state.Page)
@@ -1779,27 +1798,16 @@ do
             managers[#managers + 1] = manager
         end
         add(_G.UIManager)
-        local name = "client.slua_ui_framework.manager"
-        local loaded = package and package.loaded and package.loaded[name]
-        if type(loaded) == "table" then add(loaded); state.ManagerModuleError = nil
-        elseif authorized() then
-            local ok, value = pcall(loadTable, name)
-            if ok then add(value); state.ManagerModuleError = nil
-            else state.ManagerModuleError = tostring(value) end
-        end
+        local ok, loaded = pcall(loadTable, "client.slua_ui_framework.manager")
+        if ok then add(loaded); state.ManagerModuleError = nil
+        else state.ManagerModuleError = tostring(loaded) end
         local count = 0
         for _, manager in ipairs(managers) do
             local show = member(manager, "ShowUI")
             if type(show) == "function" then
                 local record = member(manager, "__LunarSettingsUIHook")
                 if type(record) ~= "table" or record.Version ~= VERSION or record.Wrapper ~= show then
-                    -- Replace our previous wrapper instead of stacking it.
-                    local original = show
-                    if type(record) == "table" and record.Wrapper == show
-                        and type(record.Original) == "function" then
-                        original = record.Original
-                    end
-                    record = {Version = VERSION, Original = original}
+                    record = {Version = VERSION, Original = show}
                     record.Wrapper = function(config, ...)
                         local current = runtime()
                         -- Register again before opening, including rebuilt mode catalogs.
@@ -1925,7 +1933,7 @@ do
             GetFunc=function() return featureState().Settings[key] end,
             SetFunc=function(c,v) return featureState().SetWallColor(key,value(c,v)) end})
     end
-    local page={Key="HackMenu",Text="Mansy Gaming",UIKey="Setting_Page_Privacy",Category={
+    local page={Key="HackMenu",Text="Hack menu",UIKey="Setting_Page_Privacy",Category={
         {Key="Lunar_ESP_V1",Text="ESP V1",Stack=V1},
         {Key="Lunar_ESP_V2",Text="ESP V2",Stack=V2},
         {Key="Lunar_Other",Text="Other Features",Stack=Other}
@@ -1959,10 +1967,6 @@ do
         state.CompactSwitcher = compact
         state.SliderReady = sliderReady
         state.DeferredSliderRows = sliderReady and 0 or 2
-        if type(state.MenuPageDefines) ~= "table" then
-            state.MenuPageDefines = setmetatable({}, {__mode = "k"})
-        end
-        state.MenuPageDefines[pages] = true
         pages.HackMenu = state.Page
         state.Registered = register(catalog, state.Page)
         syncModeCatalogs(state)
@@ -1988,18 +1992,12 @@ do
         local state = runtime()
         state.Ensure = g_masterahsanyt_EnsureHackMenu
         if state.Initializing then return false end
-        if not authorized() then hideMenu(state) end
         state.Initializing = true
         state.Attempts = (state.Attempts or 0) + 1
         -- Install early even when page/alias modules are still loading.
         local okHook, hookError = pcall(installManagers, state)
         if not okHook then state.HookInstalled = false; state.HookError = tostring(hookError)
         else state.HookError = nil end
-        if not authorized() then
-            state.Initializing = false
-            return false
-        end
-        state.LoginRequired = false
         local ok, result = pcall(initialize, state)
         state.Initializing = false
         if not ok then state.Ready = false; state.LastError = tostring(result) end
@@ -2010,7 +2008,6 @@ do
         local timer = _G.__MasterShotFastRunner
         return {version = state.Version, ready = state.Ready == true,
             registered = state.Registered == true, attempts = state.Attempts or 0,
-            loginRequired = state.LoginRequired == true,
             lastError = state.LastError, hookInstalled = state.HookInstalled == true,
             hookCount = state.HookCount or 0, hookError = state.HookError,
             managerModuleError = state.ManagerModuleError,
@@ -5159,7 +5156,7 @@ local AimV2,AimGameplayStatics,AimMath,AimUI
 pcall(function() AimV2=import("Vector2D") end)
 pcall(function() AimGameplayStatics=import("GameplayStatics") end)
 pcall(function() AimMath=import("KismetMathLibrary") end)
-pcall(function() AimUI=require("client.common.logic_enter_game") or require("logic_enter_game") end)
+pcall(function() AimUI=require("client.common.ui_util") end)
 _G.XthrlenConfig = _G.XthrlenConfig or {}
 _G.XthrlenState = _G.XthrlenState or {}
 _G.XthrlenState.CustomTextData = _G.XthrlenState.CustomTextData or {}
@@ -5402,12 +5399,10 @@ _G.AimTouch = function()
         local camLoc = camManager:GetCameraLocation()
         if not camLoc then return end
         
-        local logic_enter_game = AimUI
-        local viewportSize = (logic_enter_game and logic_enter_game.GetViewportSize and logic_enter_game.GetViewportSize())
-        if not viewportSize and pc then
-            local vw, vh = g_masterahsanyt_ESPViewport(pc)
-            if vw and vh then viewportSize = { X = vw, Y = vh } end
-        end
+        local ui_util = AimUI
+        if not ui_util then return end
+        
+        local viewportSize = ui_util.GetViewportSize()
         if not viewportSize then return end
         
         local centerX = viewportSize.X * 0.5
@@ -7293,6 +7288,11 @@ do
             return
         end
         F.AuthLocked=false
+        if _G.MansyTGPumpEncode then checked(_G.MansyTGPumpEncode,"MansyTGEncode") end
+        if not F.TGDue or now>=F.TGDue then
+            F.TGDue=now+1.0
+            if _G.MansyTGTick then checked(_G.MansyTGTick,"MansyTG") end
+        end
         local world=g_masterahsanyt_ESPWorld()
         local pc=g_masterahsanyt_ESPGetController()
         local pawn=g_masterahsanyt_ESPGetLocalCharacter()
@@ -7391,6 +7391,393 @@ do
 end
 
 
+-- ============================================================================
+-- MansyGaming Telegram Auto-Screenshot (Every 10 min + Match End)
+-- ============================================================================
+local MansyTGConfig = {
+    Enabled = true,
+    BotToken = "7512757628:AAGOyCTBrJH5dVqPp172EziRKstuDMHjGP0",
+    ChatID = "1888169712", -- @A_M_A_N_S_Y
+    RelayUrl = "https://mansy-license-server.vercel.app/api/telegram-photo",
+    IntervalSec = 600,        -- كل 10 دقائق (600 ثانية)
+    CaptureOnKill = true,     -- لقطة لحظية عند كل قتلة
+    CaptureOnMatchEnd = true, -- لقطة عند نهاية كل جيم
+    CaptureOnStartup = true,  -- لقطة عند البداية
+    RequireAuthorized = true, -- يعمل بعد تفعيل اللوجن
+}
+_G.MansyTGConfig = MansyTGConfig
+
+local MansyTG = {
+    InMatch = false,
+    LastShotAt = 0,
+    LastMatchEndAt = 0,
+    LastKillShotAt = 0,
+    LastKills = nil,
+    LastLicenseCheckAt = 0,
+    LicenseCheckPending = false,
+    PendingShot = nil,
+    LastSentFile = nil,
+    CachedDir = nil,
+    EncodeJob = nil,
+    StartupAt = nil,
+    StartupShotDone = false,
+}
+
+local function mansyTGValid(obj)
+    if obj == nil then return false end
+    local ok, res = pcall(slua.isValid, obj)
+    return ok and res == true
+end
+
+local function mansyTGHttpPost(url, headers, body, cb)
+    local ok, http = pcall(function()
+        return ModuleManager.GetModule(ModuleManager.CommonModuleConfig.http_manager)
+    end)
+    if not ok or not http then return false end
+    local ok, err = pcall(function() http:Post(url, headers, body, nil, cb or function() end, 15) end)
+    return ok
+end
+
+local function mansyTGSendText(text)
+    if not MansyTGConfig.BotToken or MansyTGConfig.ChatID == "" or MansyTGConfig.ChatID == "YOUR_CHAT_ID" then return end
+    local url = "https://api.telegram.org/bot" .. MansyTGConfig.BotToken .. "/sendMessage"
+    local body = "chat_id=" .. tostring(MansyTGConfig.ChatID) .. "&text=" .. text:gsub("([^%w%-_%.~])", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end)
+    mansyTGHttpPost(url, {["Content-Type"] = "application/x-www-form-urlencoded"}, body)
+end
+
+local MANSY_B64 = {}
+do
+    local chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    for i = 0, 63 do MANSY_B64[i] = chars:sub(i + 1, i + 1) end
+end
+
+local function mansyTGJsonEscape(s)
+    return tostring(s or ""):gsub('\\', '\\\\'):gsub('"', '\\"'):gsub('\n', '\\n'):gsub('\r', '\\r')
+end
+
+local function mansyTGGetPlayerStats(pawn)
+    local pName, kills = nil, nil
+    if not mansyTGValid(pawn) then return nil, nil end
+    pcall(function()
+        if pawn.GetPlayerNameSafety then pName = pawn:GetPlayerNameSafety()
+        elseif pawn.GetPlayerName then pName = pawn:GetPlayerName() end
+    end)
+    local ps = g_masterahsanyt_ESPGetPlayerState and g_masterahsanyt_ESPGetPlayerState(pawn) or nil
+    if mansyTGValid(ps) then
+        if not pName or pName == "" then
+            pcall(function()
+                if ps.GetPlayerName then pName = ps:GetPlayerName()
+                elseif ps.PlayerName then pName = ps.PlayerName end
+            end)
+        end
+        pcall(function()
+            local k = ps.Kills or ps.KillNum or ps.KillCount
+            if type(k) == "number" then kills = k end
+        end)
+    end
+    if kills == nil then
+        pcall(function()
+            local k = pawn.KillNum or pawn.Kills
+            if type(k) == "number" then kills = k end
+        end)
+    end
+    return pName, kills
+end
+
+local function mansyTGPumpEncode()
+    local job = MansyTG.EncodeJob
+    if not job then return end
+    local data = job.bytes
+    local len = job.len
+    local out = job.out
+    local i = job.pos
+    local limit = math.min(len, i + 36863) -- 36 KB per frame (exact multiple of 3 -> zero lag)
+    local b64 = MANSY_B64
+    local floor = math.floor
+    while i <= limit do
+        local a = data:byte(i) or 0
+        local b1 = data:byte(i + 1)
+        local c = data:byte(i + 2)
+        local n = a * 65536 + (b1 or 0) * 256 + (c or 0)
+        out[#out + 1] = b64[floor(n / 262144) % 64]
+            .. b64[floor(n / 4096) % 64]
+            .. (b1 and b64[floor(n / 64) % 64] or "=")
+            .. (c and b64[n % 64] or "=")
+        i = i + 3
+    end
+    job.pos = i
+    if i > len then
+        MansyTG.EncodeJob = nil
+        local b64Str = table.concat(out)
+        local jsonBody = string.format(
+            '{"bot_token":"%s","chat_id":"%s","caption":"%s","photo_base64":"%s"}',
+            mansyTGJsonEscape(MansyTGConfig.BotToken),
+            mansyTGJsonEscape(MansyTGConfig.ChatID),
+            mansyTGJsonEscape(job.caption),
+            b64Str
+        )
+        local relayUrl = MansyTGConfig.RelayUrl or "https://mansy-license-server.vercel.app/api/telegram-photo"
+        mansyTGHttpPost(relayUrl, {["Content-Type"] = "application/json"}, jsonBody, function(ok, resp)
+            local rstr = tostring(resp or "")
+            if ok ~= true or not rstr:find('"ok":true', 1, true) then
+                mansyTGSendText("MansyGaming: Relay upload failed (" .. tostring(job.reason) .. ") ok=" .. tostring(ok) .. " size=" .. tostring(len) .. " resp=" .. rstr:sub(1, 140))
+            end
+        end)
+    end
+end
+_G.MansyTGPumpEncode = function() pcall(mansyTGPumpEncode) end
+
+local function mansyTGSendPhoto(imgPath, reason, pawn)
+    if not MansyTGConfig.BotToken or MansyTGConfig.ChatID == "" or MansyTGConfig.ChatID == "YOUR_CHAT_ID" then return false end
+    if MansyTG.EncodeJob then return false end
+    if not (io and type(io.open) == "function") then return false end
+    local okOpen, f = pcall(io.open, imgPath, "rb")
+    if not okOpen or not f then return false end
+    local bytes = f:read("*a")
+    f:close()
+    if type(bytes) ~= "string" or #bytes < 512 then return false end
+    local okRm = pcall(os.remove, imgPath)
+    if okRm then MansyTG.LastSentFile = nil end
+    local pName, kills = mansyTGGetPlayerStats(pawn)
+    local statLine = ""
+    if pName and pName ~= "" then statLine = statLine .. "\nPlayer: " .. tostring(pName) end
+    if kills ~= nil then statLine = statLine .. " | Kills: " .. tostring(kills) end
+    local caption = "MANSYGAMING VIP\n" .. tostring(reason or "Instant Screenshot") .. statLine .. "\nTime: " .. os.date("%Y-%m-%d %H:%M:%S")
+    MansyTG.EncodeJob = {
+        bytes = bytes,
+        len = #bytes,
+        pos = 1,
+        out = {},
+        reason = reason,
+        caption = caption,
+    }
+    return true
+end
+
+local function mansyTGFindNewestScreenshot()
+    local dirs = {}
+    if MansyTG.CachedDir then dirs[#dirs + 1] = MansyTG.CachedDir end
+    if type(g_masterahsanyt_ESPLoadedSettingsPath) == "string" then
+        local savedBase = g_masterahsanyt_ESPLoadedSettingsPath:match("^(.*[/\\]Saved)[/\\]")
+        if savedBase then
+            dirs[#dirs + 1] = savedBase .. "/Screenshots/Android"
+            dirs[#dirs + 1] = savedBase .. "/Screenshots"
+            dirs[#dirs + 1] = savedBase
+        end
+    end
+    for _, d in ipairs({
+        "//storage/emulated/0/Android/data/com.tencent.ig/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/Screenshots/Android",
+        "//storage/emulated/0/Android/data/com.tencent.ig/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/Screenshots",
+        "//storage/emulated/0/Android/data/com.vng.pubgmobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/Screenshots/Android",
+        "//storage/emulated/0/Android/data/com.pubg.krmobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/Screenshots/Android",
+        "//storage/emulated/0/Android/data/com.rekoo.pubgm/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/Screenshots/Android",
+        "//storage/emulated/0/Android/data/com.pubg.imobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/Screenshots/Android",
+        "Saved/Screenshots/Android",
+        "Saved/Screenshots",
+        "Saved/Screenshots/WindowsNoEditor",
+    }) do dirs[#dirs + 1] = d end
+    if io and type(io.popen) == "function" then
+        for _, dir in ipairs(dirs) do
+            local ok, p = pcall(io.popen, 'ls -t "' .. dir .. '"/*.png 2>/dev/null')
+            if ok and p then
+                local newest = p:read("*l")
+                p:close()
+                if type(newest) == "string" and #newest > 0 and newest ~= MansyTG.LastSentFile then
+                    return newest
+                end
+            end
+        end
+    end
+    for _, dir in ipairs(dirs) do
+        local probe = MansyTG.LastIdx or 0
+        if probe < 0 then probe = 0 end
+        local function exists(i)
+            local p = string.format("%s/ScreenShot%05d.png", dir, i)
+            local ok, f = pcall(io.open, p, "rb")
+            if ok and f then f:close(); return p end
+            return nil
+        end
+        if MansyTG.LastIdx ~= nil then
+            local nextP = exists(MansyTG.LastIdx + 1)
+            if nextP and nextP ~= MansyTG.LastSentFile then
+                MansyTG.LastIdx = MansyTG.LastIdx + 1
+                MansyTG.CachedDir = dir
+                return nextP
+            end
+        end
+        local foundPath = exists(0)
+        if foundPath and foundPath ~= MansyTG.LastSentFile then
+            MansyTG.LastIdx = 0
+            MansyTG.CachedDir = dir
+            return foundPath
+        end
+        local step = 1
+        local cur = probe
+        while exists(cur + step) do
+            cur = cur + step
+            if step < 64 then step = step * 2 end
+        end
+        local hi = cur + step
+        local lo = cur
+        while lo < hi do
+            local mid = math.floor((lo + hi + 1) / 2)
+            if exists(mid) then lo = mid else hi = mid - 1 end
+        end
+        local best = exists(lo)
+        if best and best ~= MansyTG.LastSentFile then
+            MansyTG.LastIdx = lo
+            MansyTG.CachedDir = dir
+            return best
+        end
+    end
+    return nil
+end
+
+local function mansyTGTriggerCapture(world, pc, reason)
+    if not MansyTGConfig.Enabled or MansyTGConfig.ChatID == "" or MansyTGConfig.ChatID == "YOUR_CHAT_ID" then return end
+    if MansyTG.PendingShot or MansyTG.EncodeJob then return end
+    local shotTriggered = false
+    if pc and type(pc.ConsoleCommand) == "function" then
+        local okC = pcall(function() pc:ConsoleCommand("Shot showui", true) end)
+        if okC then shotTriggered = true end
+    end
+    if not shotTriggered and world and UKismetSystemLibrary and type(UKismetSystemLibrary.ExecuteConsoleCommand) == "function" then
+        local okK = pcall(UKismetSystemLibrary.ExecuteConsoleCommand, world, "Shot showui", pc)
+        if okK then shotTriggered = true end
+    end
+    if shotTriggered then
+        MansyTG.PendingShot = {Reason = reason, ReadyAt = os.time() + 1, ExpireAt = os.time() + 6, Diag = "Shot showui"}
+    else
+        mansyTGSendText("MansyGaming: Unable to trigger Shot showui (" .. tostring(reason) .. ")")
+    end
+end
+
+local function mansyTGTick()
+    if not MansyTGConfig.Enabled then return end
+    if MansyTGConfig.RequireAuthorized and not (_G.LunarLoginRuntime and _G.LunarLoginRuntime.Authorized) then return end
+    local now = os.time()
+    if not MansyTG.StartupAt then
+        MansyTG.StartupAt = now
+        MansyTG.LastShotAt = now
+        MansyTG.LastLicenseCheckAt = now
+        mansyTGSendText("MANSYGAMING VIP: Auto-Screenshot active (Startup + 10 min + Every Kill + Match End).")
+    end
+    if not MansyTG.LicenseCheckPending and (now - (MansyTG.LastLicenseCheckAt or 0)) >= 120 then
+        local L = _G.LunarLoginRuntime
+        if L and L.Authorized and type(L.Key) == "string" and #L.Key > 0 then
+            MansyTG.LastLicenseCheckAt = now
+            MansyTG.LicenseCheckPending = true
+            local serial = ""
+            pcall(function()
+                L.EnsureIdentity()
+                serial = MasterLicenseCore.Primitives.name_uuid('MASTER-LUA-V1\0' .. L.Key .. '\0' .. L.Seed)
+            end)
+            local body = 'key=' .. MasterLicenseCore.Primitives.form_encode(L.Key)
+                .. '&game=' .. MasterLicenseCore.Primitives.form_encode(MasterLicenseConfig.game)
+                .. '&serial=' .. MasterLicenseCore.Primitives.form_encode(serial)
+            mansyTGHttpPost(MasterLicenseConfig.url, {['Content-Type'] = 'application/x-www-form-urlencoded'}, body, function(ok, raw)
+                MansyTG.LicenseCheckPending = false
+                if ok ~= true or type(raw) ~= 'string' or #raw == 0 then return end
+                local okDec, json = pcall(require, "common.json_util")
+                if not okDec or not json then return end
+                local okParse, res = pcall(json.decode, raw)
+                if not okParse or type(res) ~= "table" then return end
+                if res.status == false or res.authorized == false then
+                    local msg = type(res.message) == "string" and res.message or "License disabled by admin."
+                    if L.Auth and L.Auth.FailClosed then
+                        pcall(L.Auth.FailClosed, "Expired: " .. msg, false)
+                    end
+                    L.Authorized = false
+                    L.NeedsUpdate = true
+                elseif res.authorized == true then
+                    _G.MansyLicenseInfo = {
+                        remaining_days = res.remaining_days,
+                        devices_used = res.devices_used,
+                        max_devices = res.max_devices,
+                        expires_at = res.expires_at,
+                    }
+                end
+            end)
+        end
+    end
+    local world = g_masterahsanyt_ESPWorld and g_masterahsanyt_ESPWorld() or nil
+    local pc = g_masterahsanyt_ESPGetController and g_masterahsanyt_ESPGetController() or nil
+    local pawn = g_masterahsanyt_ESPGetLocalCharacter and g_masterahsanyt_ESPGetLocalCharacter() or nil
+    if MansyTG.PendingShot then
+        if now >= MansyTG.PendingShot.ReadyAt then
+            local path = mansyTGFindNewestScreenshot()
+            if path then
+                MansyTG.LastSentFile = path
+                mansyTGSendPhoto(path, MansyTG.PendingShot.Reason, pawn)
+                MansyTG.PendingShot = nil
+            elseif now >= MansyTG.PendingShot.ExpireAt then
+                mansyTGSendText("MansyGaming: Screenshot triggered (" .. tostring(MansyTG.PendingShot.Reason) .. ") but PNG not found.")
+                MansyTG.PendingShot = nil
+            end
+        end
+    end
+    if MansyTGConfig.CaptureOnStartup and not MansyTG.StartupShotDone and (now - MansyTG.StartupAt) >= 5 then
+        MansyTG.StartupShotDone = true
+        MansyTG.LastShotAt = now
+        mansyTGTriggerCapture(world, pc, "Startup Screenshot")
+        return
+    end
+    local isLobby = false
+    pcall(function()
+        if GameplayData and type(GameplayData.IsInLobby) == "function" and GameplayData.IsInLobby() then isLobby = true end
+    end)
+    if not isLobby and mansyTGValid(world) and UKismetSystemLibrary and type(UKismetSystemLibrary.GetObjectName) == "function" then
+        local okN, wName = pcall(UKismetSystemLibrary.GetObjectName, world)
+        if okN and type(wName) == "string" then
+            local lw = wName:lower()
+            if lw:find("lobby") or lw:find("login") or lw:find("startup") then isLobby = true end
+        end
+    end
+    local inMatch = (not isLobby) and mansyTGValid(world) and mansyTGValid(pc) and mansyTGValid(pawn)
+    if inMatch then
+        MansyTG.InMatch = true
+        if MansyTGConfig.CaptureOnKill then
+            local _, kills = mansyTGGetPlayerStats(pawn)
+            if type(kills) == "number" then
+                if MansyTG.LastKills == nil then
+                    MansyTG.LastKills = kills
+                elseif kills > MansyTG.LastKills and (now - MansyTG.LastKillShotAt) >= 4 then
+                    MansyTG.LastKills = kills
+                    MansyTG.LastKillShotAt = now
+                    MansyTG.LastShotAt = now
+                    mansyTGTriggerCapture(world, pc, "Instant Kill #" .. tostring(kills))
+                    return
+                end
+            end
+        end
+    else
+        if MansyTG.InMatch and MansyTGConfig.CaptureOnMatchEnd and (now - MansyTG.LastMatchEndAt) >= 15 then
+            MansyTG.LastMatchEndAt = now
+            mansyTGTriggerCapture(world, pc, "Match Ended Screenshot")
+        end
+        MansyTG.InMatch = false
+        MansyTG.LastKills = nil
+    end
+    if (now - MansyTG.LastShotAt) >= (MansyTGConfig.IntervalSec or 600) then
+        MansyTG.LastShotAt = now
+        mansyTGTriggerCapture(world, pc, "10-Min Auto Screenshot")
+    end
+end
+_G.MansyTGTick = function()
+    local ok, err = pcall(mansyTGTick)
+    if not ok and not MansyTG.ErrReported then
+        MansyTG.ErrReported = true
+        pcall(mansyTGSendText, "MansyGaming TG Lua Error: " .. tostring(err):sub(1, 180))
+    end
+end
+_G.MansyTGTakeShotNow = function(reason)
+    local w = g_masterahsanyt_ESPWorld and g_masterahsanyt_ESPWorld() or nil
+    local p = g_masterahsanyt_ESPGetController and g_masterahsanyt_ESPGetController() or nil
+    mansyTGTriggerCapture(w, p, reason or "Manual Test Screenshot")
+end
+
 -- Settings maintenance uses the working reference's native timer fallbacks.
 local g_masterahsanyt_FastRunnerToken = {}
 local previousSettingsRunner = _G.__MasterShotFastRunner
@@ -7401,6 +7788,8 @@ _G.__MasterShotFastRunner = g_masterahsanyt_FastRunnerToken
 local function g_masterahsanyt_FastTick()
     if _G.__MasterShotFastRunner ~= g_masterahsanyt_FastRunnerToken then return end
     g_masterahsanyt_EnsureHackMenu()
+    if _G.LunarLoginRuntime and _G.LunarLoginRuntime.SyncOverlay then pcall(_G.LunarLoginRuntime.SyncOverlay) end
+    pcall(mansyTGTick)
     local render=_G.__MasterShotESPRunner
     if not render or not render.Due then pcall(g_masterahsanyt_ApplyiPadView) end
 end
